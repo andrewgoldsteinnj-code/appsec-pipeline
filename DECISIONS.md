@@ -1,0 +1,44 @@
+# Decisions
+
+## D1: its own repo, public so public repos can call it (Dec 5, made public Dec 7)
+A reusable workflow is called by `owner/repo/path@ref`, so it needs a repo of its own. It started private. GitHub doesn't allow a public repo to call a private repo's workflow, so it became public when its first public caller, the Identity Lab, needed it. Its history was reset to one commit at that point. If you fork it and make the fork private, callers can reach it only after Settings > Actions > General > Access is set to "Accessible from repositories owned by the user" (GitHub docs, "Sharing actions and workflows from your private repository").
+
+## D2: gates are rendered into the workflow (Dec 5)
+A called workflow's steps run in the caller's checkout. It can't read files from this repo, and checking this repo out from a caller would need a token with access to it. So the gate scripts live in `gates/`, where they are tested, and `scripts/render.py` writes them into `.github/workflows/appsec.yml` as heredocs. `src/appsec.yml.in` is the source; the rendered file is committed because GitHub runs it. A test fails if the two drift. Composite actions were the other option, but a `uses:` ref can't name the commit it is in, so the workflow would have to pin an older commit of its own repo.
+
+## D3: dependency threshold (from agent-identity-lab D14)
+Block on high or critical OSV findings with a fixed release, and on findings with no known severity that have a fix (fail closed). Medium, low and no-fix findings are printed. Alias entries count as one finding at the highest severity any carries. A scanner exit other than 0 or 1 fails the job, including 128 (no lockfiles found): a repo with nothing to scan turns the job off instead of passing silently. The gate is the Identity Lab's `osv_gate.py` unchanged apart from its docstring and last message.
+
+## D4: SAST threshold (from agent-identity-lab D20, with a fix)
+Block on ERROR findings, unknown severities and scan errors; report WARNING and INFO. Dry-running on a small Node demo app showed Semgrep 1.188.0 now returns `MEDIUM` for some rules (`dependabot-missing-cooldown`), which the Identity Lab gate treats as unknown and blocks. The gate now maps the newer scale: CRITICAL and HIGH block like ERROR, MEDIUM and LOW are reported like WARNING and INFO. Unknown values still block.
+
+## D5: free tools only (Dec 5)
+gitleaks (MIT), OSV-Scanner (Apache-2.0), Semgrep Community Edition (LGPL-2.1, run as a container, not linked) and Syft (Apache-2.0). No Semgrep login or AppSec Platform, metrics off. CodeQL, code scanning alerts and branch rulesets are left out because they need a paid plan on private repos.
+
+## D6: how tools are pinned (Dec 5)
+Actions are pinned to full commit SHAs. gitleaks, OSV-Scanner and Syft are release binaries with the sha256 from each project's official checksums file, checked before use, as in the existing repos. Semgrep runs from `semgrep/semgrep` pinned by image digest, not from pip: a pip install from a called workflow can't use a lockfile from this repo (D2), and the image carries all of Semgrep's dependencies at fixed versions. Dependabot updates the action SHAs only; tool versions, checksums and the digest are bumped by hand. NEXT.md has a check that flags stale pins.
+
+## D7: inputs reach scripts only through env, and are checked (Dec 5)
+No `${{ inputs.* }}` appears inside a `run:` script; a test enforces it. `osv-lockfiles` entries can't start with `-`, and `semgrep-configs` entries must be a registry pack or a `.yml` file, so a caller's input can't become a scanner flag (for example Semgrep's `--dangerously-allow-arbitrary-code-execution-from-rules`). Callers are Andrew's own repos, so this is defense in depth, not the main control.
+
+## D8: SBOM is an artifact and never blocks (Dec 5)
+CycloneDX JSON from Syft, uploaded for 14 days by default to keep inside the free plan's artifact storage. It is a record of what shipped, not a gate; OSV-Scanner is the gate.
+
+## D9: AI triage is a later phase (Dec 5)
+The original idea is an agent that triages findings and comments on the PR, with its precision measured. That needs a write token, a model API key held as a secret, and a labelled set of findings to measure against. v0.1 ships the deterministic pipeline first so there is something to triage. Plan in NEXT.md.
+
+## D10: DAST threshold (Dec 6)
+Block on High-risk ZAP alerts (riskcode 3) and on risk codes the gate doesn't know. Medium, Low and Informational alerts are printed, as are alerts ZAP itself marks as false positives (confidence 0). A report with no scanned site blocks, since nothing was tested; a missing or malformed report fails closed (exit 2). This matches the other gates: block on the top of the scale, report the rest, fail closed on anything unexpected. Medium is not blocking because baseline Mediums are mostly missing headers: on a small Node demo app the scan found two (no `frame-ancestors`, no `X-Frame-Options`), real but not merge-stopping. The gate reads ZAP's JSON report, not its exit code: without a rules file every baseline rule is WARN, so ZAP's own FAIL never fires.
+
+## D11: DAST is a passive baseline scan of a local target, off by default (Dec 6)
+`zap-baseline.py` spiders the target and inspects the responses; it sends no attacks. The full (active) scan is out of scope. The target must be `http(s)://localhost` or `127.0.0.1`, so a caller's input can't point the scanner at a host the job doesn't run. The app is started by `dast-start`, a `.sh` file in the caller's repo run with bash (no `..`, no leading `-`), because a reusable workflow's job runs on its own runner and can't see a server started elsewhere. If that script exits before the scan finishes the job fails: in a local test a second server already held port 8080 and answered in its place. ZAP runs from `ghcr.io/zaproxy/zaproxy:stable` (2.17.1) pinned by digest, with `-silent`, so it doesn't download add-on updates at run time; the cost is that ZAP's beta passive rules, which the image doesn't bundle, don't run. DAST is off by default because most repos have no web app to serve.
+
+## D12: Jenkins runs the same scripts, rendered into a Jenkinsfile (Dec 6)
+Jenkins is a common CI system next to GitHub Actions. The multi-line step scripts moved from the workflow source into `steps/`, and `scripts/render.py` now writes both `.github/workflows/appsec.yml` and `jenkins/Jenkinsfile` from them, with the same gates and the same pins (a test checks the pins match). The scripts go into Groovy `'''` strings, where Groovy still reads backslash escapes, so the renderer refuses any inserted file with a backslash or `'''`; the Semgrep pattern now says `[.]` instead of `\.` for that reason. Each `sh` step uses single quotes so Groovy never interpolates a value into a command, and options reach the scripts only as environment variables, as in D7. Each stage is wrapped in `catchError` so all stages run and any failure fails the build, like the separate jobs on GitHub. A Jenkins shared library was the other option; it would need this repo reachable from every Jenkins with a credential, and `libraryResource` paths instead of the files the tests already cover.
+
+## D13: a local check that runs the same stages, rendered like the workflow (Dec 7)
+Actions can stop running (billing or spending limit) and then every PR shows red whatever the code does. `scripts/check.sh` runs tests, gitleaks, OSV-Scanner plus its gate, and Semgrep plus its gate on the developer's machine, using the same step scripts, gates and pins. It is rendered from `src/check.sh.in` by `scripts/render.py` (D2, D12), so it is one file that can be copied into any repo, and a test checks the pins match the workflow. A missing Docker fails the SAST stage instead of skipping it; skipping needs an explicit `--skip`, which the summary prints. DAST is left out because it needs each repo's own server start. An optional pre-push hook calls it; it never overwrites a hook it didn't write. The Actions workflows are unchanged.
+
+## D14: gate output in the job summary, and a ZAP rules file that can only ignore (2026-12-07)
+The three gates run through `steps/run_gate.sh`, which keeps the gate's exit code and, when `$GITHUB_STEP_SUMMARY` is set, copies the output into the job summary (capped at 6,000 bytes, with the fence marker removed so odd output can't break the page). The gates themselves are unchanged. Jenkins runs the same script, with no summary file to write to.
+`dast-rules` points at a repo file passed to `zap-baseline.py -c`. Only `IGNORE` lines with a non-empty reason are accepted: a silenced rule has to be on the record, and `FAIL` would need the gate to know which rules were promoted, which is more than this is worth today. An ignored rule hides its alerts from the gate, High included, so the file is reviewed like code.

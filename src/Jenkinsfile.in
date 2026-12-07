@@ -1,0 +1,160 @@
+// AppSec pipeline for Jenkins: the same stages, tools, pins and gates as the
+// GitHub workflow (DECISIONS D12).
+// Source: src/Jenkinsfile.in. Rendered by `python3 scripts/render.py`.
+// Do not edit jenkins/Jenkinsfile by hand; a test checks it matches.
+//
+// Use: copy jenkins/Jenkinsfile into a repo as its Jenkinsfile and set the
+// options below. Needs a Linux agent with bash, curl, tar, sha256sum, python3
+// and a docker CLI that can reach a daemon (Semgrep and ZAP run as containers).
+// Plugins: Pipeline (workflow-aggregator) and Git.
+//
+// Every sh step uses single quotes, so Groovy never interpolates a value into
+// a shell command. Options reach the scripts only as environment variables.
+
+pipeline {
+  agent any
+
+  options {
+    timeout(time: 60, unit: 'MINUTES')
+    disableConcurrentBuilds()
+  }
+
+  environment {
+    // Options. Same names and defaults as the GitHub workflow's inputs.
+    SECRET_SCAN = 'true'
+    DEPENDENCY_SCAN = 'true'
+    OSV_LOCKFILES = ''
+    SAST = 'true'
+    SEMGREP_CONFIGS = 'p/default'
+    SBOM = 'true'
+    DAST = 'false'
+    DAST_TARGET = 'http://127.0.0.1:8080/'
+    DAST_START = ''
+    DAST_RULES = ''
+
+    // Pins. A test checks they match .github/workflows/appsec.yml.
+    GITLEAKS_VERSION = '8.30.1'
+    GITLEAKS_SHA256 = '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+    OSV_SCANNER_VERSION = '2.7.1'
+    OSV_SCANNER_SHA256 = 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8'
+    SEMGREP_IMAGE = 'semgrep/semgrep@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8'
+    SYFT_VERSION = '1.57.2'
+    SYFT_SHA256 = 'ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b'
+    ZAP_IMAGE = 'ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c'
+    SYFT_CHECK_FOR_APP_UPDATE = 'false'
+
+    // The step scripts are shared with the GitHub workflow and use its two
+    // path variables. Map them to Jenkins paths.
+    RUNNER_TEMP = "${WORKSPACE}@tmp/appsec"
+    GITHUB_WORKSPACE = "${WORKSPACE}"
+  }
+
+  stages {
+    stage('prepare') {
+      steps {
+        sh 'rm -rf "$RUNNER_TEMP" && mkdir -p "$RUNNER_TEMP"'
+      }
+    }
+
+    // Each stage records a failure and lets the next stage run, like the
+    // separate jobs in the GitHub workflow. Any failure fails the build.
+    stage('secret-scan') {
+      when { environment name: 'SECRET_SCAN', value: 'true' }
+      options { timeout(time: 10, unit: 'MINUTES') }
+      steps {
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+          sh '''#!/bin/bash -e
+            @@FILE steps/install_gitleaks.sh@@
+          '''
+          // Needs the full history: a shallow checkout hides old commits.
+          sh '"$RUNNER_TEMP/gitleaks" git --redact -v .'
+        }
+      }
+    }
+
+    stage('dependency-scan') {
+      when { environment name: 'DEPENDENCY_SCAN', value: 'true' }
+      options { timeout(time: 10, unit: 'MINUTES') }
+      steps {
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+          sh '''#!/bin/bash -e
+            @@FILE steps/install_osv_scanner.sh@@
+          '''
+          writeFile file: "${env.RUNNER_TEMP}/osv_gate.py", text: '''\
+@@FILE gates/osv_gate.py@@
+'''
+          sh '''#!/bin/bash -e
+            @@FILE steps/osv_scan.sh@@
+          '''
+          withEnv(["GATE_TITLE=OSV-Scanner", "GATE_PY=${env.RUNNER_TEMP}/osv_gate.py", "GATE_REPORT=${env.RUNNER_TEMP}/osv.json"]) {
+            sh '''#!/bin/bash -e
+              @@FILE steps/run_gate.sh@@
+            '''
+          }
+        }
+      }
+    }
+
+    stage('sast') {
+      when { environment name: 'SAST', value: 'true' }
+      options { timeout(time: 15, unit: 'MINUTES') }
+      steps {
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+          writeFile file: "${env.RUNNER_TEMP}/semgrep_gate.py", text: '''\
+@@FILE gates/semgrep_gate.py@@
+'''
+          sh '''#!/bin/bash -e
+            @@FILE steps/semgrep_scan.sh@@
+          '''
+          withEnv(["GATE_TITLE=Semgrep", "GATE_PY=${env.RUNNER_TEMP}/semgrep_gate.py", "GATE_REPORT=${env.RUNNER_TEMP}/semgrep.json"]) {
+            sh '''#!/bin/bash -e
+              @@FILE steps/run_gate.sh@@
+            '''
+          }
+        }
+      }
+    }
+
+    stage('sbom') {
+      when { environment name: 'SBOM', value: 'true' }
+      options { timeout(time: 10, unit: 'MINUTES') }
+      steps {
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+          sh '''#!/bin/bash -e
+            @@FILE steps/install_syft.sh@@
+          '''
+          sh '"$RUNNER_TEMP/syft" scan dir:. -o "cyclonedx-json=$RUNNER_TEMP/sbom.cdx.json"'
+          // archiveArtifacts only reads from the workspace.
+          sh 'cp "$RUNNER_TEMP/sbom.cdx.json" appsec-sbom.cdx.json'
+          archiveArtifacts artifacts: 'appsec-sbom.cdx.json', fingerprint: true
+        }
+      }
+    }
+
+    stage('dast') {
+      when { environment name: 'DAST', value: 'true' }
+      options { timeout(time: 15, unit: 'MINUTES') }
+      steps {
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+          writeFile file: "${env.RUNNER_TEMP}/zap_gate.py", text: '''\
+@@FILE gates/zap_gate.py@@
+'''
+          sh '''#!/bin/bash -e
+            @@FILE steps/zap_scan.sh@@
+          '''
+          withEnv(["GATE_TITLE=OWASP ZAP baseline", "GATE_PY=${env.RUNNER_TEMP}/zap_gate.py", "GATE_REPORT=${env.RUNNER_TEMP}/zap.json"]) {
+            sh '''#!/bin/bash -e
+              @@FILE steps/run_gate.sh@@
+            '''
+          }
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      sh 'rm -rf "$RUNNER_TEMP"'
+    }
+  }
+}

@@ -1,0 +1,655 @@
+// AppSec pipeline for Jenkins: the same stages, tools, pins and gates as the
+// GitHub workflow (DECISIONS D12).
+// Source: src/Jenkinsfile.in. Rendered by `python3 scripts/render.py`.
+// Do not edit jenkins/Jenkinsfile by hand; a test checks it matches.
+//
+// Use: copy jenkins/Jenkinsfile into a repo as its Jenkinsfile and set the
+// options below. Needs a Linux agent with bash, curl, tar, sha256sum, python3
+// and a docker CLI that can reach a daemon (Semgrep and ZAP run as containers).
+// Plugins: Pipeline (workflow-aggregator) and Git.
+//
+// Every sh step uses single quotes, so Groovy never interpolates a value into
+// a shell command. Options reach the scripts only as environment variables.
+
+pipeline {
+  agent any
+
+  options {
+    timeout(time: 60, unit: 'MINUTES')
+    disableConcurrentBuilds()
+  }
+
+  environment {
+    // Options. Same names and defaults as the GitHub workflow's inputs.
+    SECRET_SCAN = 'true'
+    DEPENDENCY_SCAN = 'true'
+    OSV_LOCKFILES = ''
+    SAST = 'true'
+    SEMGREP_CONFIGS = 'p/default'
+    SBOM = 'true'
+    DAST = 'false'
+    DAST_TARGET = 'http://127.0.0.1:8080/'
+    DAST_START = ''
+    DAST_RULES = ''
+
+    // Pins. A test checks they match .github/workflows/appsec.yml.
+    GITLEAKS_VERSION = '8.30.1'
+    GITLEAKS_SHA256 = '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+    OSV_SCANNER_VERSION = '2.7.1'
+    OSV_SCANNER_SHA256 = 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8'
+    SEMGREP_IMAGE = 'semgrep/semgrep@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8'
+    SYFT_VERSION = '1.57.2'
+    SYFT_SHA256 = 'ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b'
+    ZAP_IMAGE = 'ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c'
+    SYFT_CHECK_FOR_APP_UPDATE = 'false'
+
+    // The step scripts are shared with the GitHub workflow and use its two
+    // path variables. Map them to Jenkins paths.
+    RUNNER_TEMP = "${WORKSPACE}@tmp/appsec"
+    GITHUB_WORKSPACE = "${WORKSPACE}"
+  }
+
+  stages {
+    stage('prepare') {
+      steps {
+        sh 'rm -rf "$RUNNER_TEMP" && mkdir -p "$RUNNER_TEMP"'
+      }
+    }
+
+    // Each stage records a failure and lets the next stage run, like the
+    // separate jobs in the GitHub workflow. Any failure fails the build.
+    stage('secret-scan') {
+      when { environment name: 'SECRET_SCAN', value: 'true' }
+      options { timeout(time: 10, unit: 'MINUTES') }
+      steps {
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+          sh '''#!/bin/bash -e
+            # Install gitleaks into $RUNNER_TEMP: pinned release, sha256 checked before use.
+            cd "$RUNNER_TEMP"
+            tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+            curl -sSfLO "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${tarball}"
+            echo "${GITLEAKS_SHA256}  ${tarball}" | sha256sum -c -
+            tar xzf "${tarball}" gitleaks
+          '''
+          // Needs the full history: a shallow checkout hides old commits.
+          sh '"$RUNNER_TEMP/gitleaks" git --redact -v .'
+        }
+      }
+    }
+
+    stage('dependency-scan') {
+      when { environment name: 'DEPENDENCY_SCAN', value: 'true' }
+      options { timeout(time: 10, unit: 'MINUTES') }
+      steps {
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+          sh '''#!/bin/bash -e
+            # Install OSV-Scanner into $RUNNER_TEMP: pinned release, sha256 checked before use.
+            cd "$RUNNER_TEMP"
+            bin="osv-scanner_linux_amd64"
+            curl -sSfLO "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/${bin}"
+            echo "${OSV_SCANNER_SHA256}  ${bin}" | sha256sum -c -
+            install -m 0755 "${bin}" ./osv-scanner
+          '''
+          writeFile file: "${env.RUNNER_TEMP}/osv_gate.py", text: '''\
+"""CI blocking threshold for OSV-Scanner results (appsec-pipeline DECISIONS D3; first set in agent-identity-lab D14).
+
+Usage: python3 osv_gate.py osv.json
+
+Reads OSV-Scanner's JSON output and decides:
+- block (exit 1): a high or critical finding that has a fixed release, or a
+  finding with no known severity that has a fixed release (fail closed);
+- report only (exit 0): medium and low findings, and anything with no fix yet.
+  These go on the calling repo's known-issues list.
+- exit 2: the report is missing or not in the expected shape (fail closed).
+
+Entries that are aliases of each other (a PYSEC id and its GHSA id) count as one
+finding and take the highest severity any of them carries. Stdlib only.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from dataclasses import dataclass
+
+RANK = {"UNKNOWN": -1, "LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
+BLOCKING = {"HIGH", "CRITICAL", "UNKNOWN"}
+RELEASE_RANGES = {"ECOSYSTEM", "SEMVER"}
+
+
+@dataclass(frozen=True)
+class Finding:
+    package: str
+    version: str
+    ids: tuple[str, ...]
+    severity: str
+    fixed: tuple[str, ...]
+
+    @property
+    def blocks(self) -> bool:
+        return bool(self.fixed) and self.severity in BLOCKING
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", str(name)).lower()
+
+
+def _label(value) -> str:
+    text = str(value or "").strip().upper()
+    if text == "MODERATE":
+        return "MEDIUM"
+    return text if text in RANK else "UNKNOWN"
+
+
+def _from_score(value) -> str:
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        return "UNKNOWN"
+    if score >= 9.0:
+        return "CRITICAL"
+    if score >= 7.0:
+        return "HIGH"
+    if score >= 4.0:
+        return "MEDIUM"
+    if score > 0:
+        return "LOW"
+    return "UNKNOWN"
+
+
+def _higher(a: str, b: str) -> str:
+    return a if RANK[a] >= RANK[b] else b
+
+
+def _fixes(vuln: dict, package: str) -> set[str]:
+    out = set()
+    for affected in vuln.get("affected") or []:
+        if _norm((affected.get("package") or {}).get("name", "")) != _norm(package):
+            continue
+        for rng in affected.get("ranges") or []:
+            if rng.get("type") not in RELEASE_RANGES:
+                continue
+            for event in rng.get("events") or []:
+                if "fixed" in event:
+                    out.add(str(event["fixed"]))
+    return out
+
+
+def _package_findings(entry: dict) -> list[Finding]:
+    pkg = entry.get("package") or {}
+    name, version = str(pkg.get("name", "?")), str(pkg.get("version", "?"))
+    vulns = entry.get("vulnerabilities") or []
+
+    # Union-find over ids and aliases, so alias entries become one finding.
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: str, b: str) -> None:
+        parent[find(a)] = find(b)
+
+    for v in vulns:
+        vid = str(v.get("id", "?"))
+        find(vid)
+        for alias in v.get("aliases") or []:
+            union(vid, str(alias))
+
+    severity: dict[str, str] = {}
+    fixed: dict[str, set[str]] = {}
+    ids: dict[str, set[str]] = {}
+    for v in vulns:
+        vid = str(v.get("id", "?"))
+        root = find(vid)
+        ids.setdefault(root, set()).add(vid)
+        sev = _label((v.get("database_specific") or {}).get("severity"))
+        severity[root] = _higher(severity.get(root, "UNKNOWN"), sev)
+        fixed.setdefault(root, set()).update(_fixes(v, name))
+
+    for group in entry.get("groups") or []:
+        members = [str(i) for i in group.get("ids") or [] if str(i) in parent]
+        if members:
+            root = find(members[0])
+            severity[root] = _higher(severity.get(root, "UNKNOWN"), _from_score(group.get("max_severity")))
+
+    return [
+        Finding(name, version, tuple(sorted(ids[r])), severity.get(r, "UNKNOWN"), tuple(sorted(fixed[r])))
+        for r in sorted(ids)
+    ]
+
+
+def findings(report: dict) -> list[Finding]:
+    """Every finding in an OSV-Scanner JSON report."""
+    out: list[Finding] = []
+    for result in report.get("results") or []:
+        for entry in result.get("packages") or []:
+            out.extend(_package_findings(entry))
+    return out
+
+
+def split(found: list[Finding]) -> tuple[list[Finding], list[Finding]]:
+    """(blocking, report_only)."""
+    return [f for f in found if f.blocks], [f for f in found if not f.blocks]
+
+
+def _line(f: Finding) -> str:
+    fix = ", ".join(f.fixed) if f.fixed else "no fix yet"
+    return f"{f.package} {f.version}: {' / '.join(f.ids)} [{f.severity}] fixed in: {fix}"
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 1:
+        print("usage: osv_gate.py OSV_JSON", file=sys.stderr)
+        return 2
+    try:
+        with open(argv[0], encoding="utf-8") as fh:
+            report = json.load(fh)
+        if not isinstance(report, dict) or not isinstance(report.get("results", []), list):
+            raise ValueError("unexpected report shape")
+        found = findings(report)
+    except Exception as exc:  # fail closed on anything unexpected
+        print(f"FAIL: could not read OSV report: {exc}", file=sys.stderr)
+        return 2
+
+    block, report_only = split(found)
+    for f in block:
+        print("BLOCK  " + _line(f))
+    for f in report_only:
+        print("REPORT " + _line(f))
+    if block:
+        print(f"{len(block)} blocking finding(s): high, critical or unknown severity with a fix. Upgrade, then rerun.")
+        return 1
+    if report_only:
+        print(f"{len(report_only)} non-blocking finding(s). Add them to the known issues in SECURITY.md (or wherever this repo lists them).")
+    else:
+        print("No known vulnerabilities in the scanned lockfile.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+'''
+          sh '''#!/bin/bash -e
+            # Run OSV-Scanner. Lockfiles come from $OSV_LOCKFILES, one per line (DECISIONS D7).
+            args=()
+            if [ -n "$(printf '%s' "$OSV_LOCKFILES" | tr -d '[:space:]')" ]; then
+              while IFS= read -r line; do
+                line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+                [ -z "$line" ] && continue
+                case "$line" in -*) echo "osv-lockfiles entry may not start with '-': $line"; exit 2;; esac
+                args+=(--lockfile "$line")
+              done <<< "$OSV_LOCKFILES"
+            else
+              args+=(-r .)
+            fi
+            code=0
+            # JSON goes to stdout; everything else goes to stderr.
+            "$RUNNER_TEMP/osv-scanner" scan source --format json "${args[@]}" > "$RUNNER_TEMP/osv.json" || code=$?
+            # 0 = no findings, 1 = findings (the gate decides). Anything else is a scanner
+            # error, including 128 = no lockfiles found. Fail closed; turn the job off instead.
+            if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
+              echo "osv-scanner failed with exit code $code"; exit 1
+            fi
+          '''
+          withEnv(["GATE_TITLE=OSV-Scanner", "GATE_PY=${env.RUNNER_TEMP}/osv_gate.py", "GATE_REPORT=${env.RUNNER_TEMP}/osv.json"]) {
+            sh '''#!/bin/bash -e
+              # Run a blocking gate, keep its exit code, and copy its output to the job summary
+              # when $GITHUB_STEP_SUMMARY is set (DECISIONS D14). Needs GATE_TITLE, GATE_PY, GATE_REPORT.
+              out="$RUNNER_TEMP/gate-output.txt"
+              status=0
+              python3 "$GATE_PY" "$GATE_REPORT" > "$out" 2>&1 || status=$?
+              cat "$out"
+              if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+                if [ "$status" -eq 0 ]; then verdict="pass"; else verdict="FAIL"; fi
+                {
+                  echo "### $GATE_TITLE: $verdict"
+                  echo
+                  echo '~~~text'
+                  # Capped, and with the fence marker removed, so a long or odd line can't break the page.
+                  head -c 6000 "$out" | sed 's/~~~/---/g'
+                  echo
+                  echo '~~~'
+                  echo
+                } >> "$GITHUB_STEP_SUMMARY"
+              fi
+              exit "$status"
+            '''
+          }
+        }
+      }
+    }
+
+    stage('sast') {
+      when { environment name: 'SAST', value: 'true' }
+      options { timeout(time: 15, unit: 'MINUTES') }
+      steps {
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+          writeFile file: "${env.RUNNER_TEMP}/semgrep_gate.py", text: '''\
+"""CI threshold for Semgrep findings (appsec-pipeline DECISIONS D4; first set in agent-identity-lab D20).
+
+Usage: python3 semgrep_gate.py semgrep.json
+
+- block (exit 1): any finding with severity ERROR (newer rules say HIGH or
+  CRITICAL), or a severity it doesn't know;
+- report only (exit 0): WARNING and INFO findings (newer rules: MEDIUM and LOW). Real ones go on the calling repo's
+  known-issues list; false positives get a `# nosemgrep: <rule>` with a reason;
+- exit 2: the report is missing or malformed, or the scan itself hit an error
+  (for example the rules failed to download). Fail closed. Stdlib only.
+"""
+from __future__ import annotations
+
+import json
+import sys
+
+# Semgrep's older severities are ERROR / WARNING / INFO. Newer rules use
+# CRITICAL / HIGH / MEDIUM / LOW, so MEDIUM and LOW map to WARNING and INFO.
+REPORT_ONLY = {"WARNING", "INFO", "MEDIUM", "LOW"}
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 1:
+        print("usage: semgrep_gate.py SEMGREP_JSON", file=sys.stderr)
+        return 2
+    try:
+        with open(argv[0], encoding="utf-8") as fh:
+            report = json.load(fh)
+        if not isinstance(report, dict) or not isinstance(report.get("results"), list):
+            raise ValueError("unexpected report shape")
+        results = report["results"]
+        errors = report.get("errors") or []
+    except Exception as exc:
+        print(f"FAIL: could not read Semgrep report: {exc}", file=sys.stderr)
+        return 2
+
+    scan_errors = [e for e in errors if not isinstance(e, dict) or e.get("level") == "error"]
+    for e in scan_errors:
+        print(f"SCAN ERROR: {e.get('message') if isinstance(e, dict) else e}")
+    if scan_errors:
+        return 2
+
+    blocking = 0
+    for r in results:
+        sev = str((r.get("extra") or {}).get("severity", "")).upper()
+        where = f"{r.get('path')}:{(r.get('start') or {}).get('line')}"
+        rule = str(r.get("check_id", "?")).rsplit(".", 1)[-1]
+        if sev in REPORT_ONLY:
+            print(f"REPORT {sev} {rule} {where}")
+        else:
+            blocking += 1
+            print(f"BLOCK  {sev or 'UNKNOWN'} {rule} {where}")
+    if blocking:
+        print(f"{blocking} blocking Semgrep finding(s). Fix them, or mark a false positive with a reasoned nosemgrep.")
+        return 1
+    print("No blocking Semgrep findings." if not results else f"{len(results)} non-blocking finding(s).")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+'''
+          sh '''#!/bin/bash -e
+            # Run Semgrep from its pinned image. Configs come from $SEMGREP_CONFIGS (DECISIONS D7).
+            args=()
+            for cfg in $SEMGREP_CONFIGS; do
+              # Registry packs (p/..., r/...) or a rule file in the repo. Nothing that looks like a flag.
+              if ! printf '%s' "$cfg" | grep -Eq '^((p|r)/[A-Za-z0-9._-]+|[A-Za-z0-9._][A-Za-z0-9._/-]*[.]ya?ml)$'; then
+                echo "semgrep-configs entry not allowed: $cfg"; exit 2
+              fi
+              args+=(--config "$cfg")
+            done
+            [ "${#args[@]}" -gt 0 ] || { echo "semgrep-configs is empty"; exit 2; }
+            code=0
+            docker run --rm -e SEMGREP_SEND_METRICS=off -v "$GITHUB_WORKSPACE:/src" -w /src "$SEMGREP_IMAGE" semgrep scan "${args[@]}" --metrics=off --json --output /src/.semgrep-out.json . || code=$?
+            # 0 = ran (findings or not); the gate decides. Anything else is a scan error.
+            if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
+              echo "semgrep failed with exit code $code"; exit 1
+            fi
+            mv "$GITHUB_WORKSPACE/.semgrep-out.json" "$RUNNER_TEMP/semgrep.json"
+          '''
+          withEnv(["GATE_TITLE=Semgrep", "GATE_PY=${env.RUNNER_TEMP}/semgrep_gate.py", "GATE_REPORT=${env.RUNNER_TEMP}/semgrep.json"]) {
+            sh '''#!/bin/bash -e
+              # Run a blocking gate, keep its exit code, and copy its output to the job summary
+              # when $GITHUB_STEP_SUMMARY is set (DECISIONS D14). Needs GATE_TITLE, GATE_PY, GATE_REPORT.
+              out="$RUNNER_TEMP/gate-output.txt"
+              status=0
+              python3 "$GATE_PY" "$GATE_REPORT" > "$out" 2>&1 || status=$?
+              cat "$out"
+              if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+                if [ "$status" -eq 0 ]; then verdict="pass"; else verdict="FAIL"; fi
+                {
+                  echo "### $GATE_TITLE: $verdict"
+                  echo
+                  echo '~~~text'
+                  # Capped, and with the fence marker removed, so a long or odd line can't break the page.
+                  head -c 6000 "$out" | sed 's/~~~/---/g'
+                  echo
+                  echo '~~~'
+                  echo
+                } >> "$GITHUB_STEP_SUMMARY"
+              fi
+              exit "$status"
+            '''
+          }
+        }
+      }
+    }
+
+    stage('sbom') {
+      when { environment name: 'SBOM', value: 'true' }
+      options { timeout(time: 10, unit: 'MINUTES') }
+      steps {
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+          sh '''#!/bin/bash -e
+            # Install Syft into $RUNNER_TEMP: pinned release, sha256 checked before use.
+            cd "$RUNNER_TEMP"
+            tarball="syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+            curl -sSfLO "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/${tarball}"
+            echo "${SYFT_SHA256}  ${tarball}" | sha256sum -c -
+            tar xzf "${tarball}" syft
+          '''
+          sh '"$RUNNER_TEMP/syft" scan dir:. -o "cyclonedx-json=$RUNNER_TEMP/sbom.cdx.json"'
+          // archiveArtifacts only reads from the workspace.
+          sh 'cp "$RUNNER_TEMP/sbom.cdx.json" appsec-sbom.cdx.json'
+          archiveArtifacts artifacts: 'appsec-sbom.cdx.json', fingerprint: true
+        }
+      }
+    }
+
+    stage('dast') {
+      when { environment name: 'DAST', value: 'true' }
+      options { timeout(time: 15, unit: 'MINUTES') }
+      steps {
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+          writeFile file: "${env.RUNNER_TEMP}/zap_gate.py", text: '''\
+"""CI threshold for an OWASP ZAP baseline scan (appsec-pipeline DECISIONS D10).
+
+Usage: python3 zap_gate.py zap.json
+
+Reads the JSON report from `zap-baseline.py -J`.
+- block (exit 1): any High-risk alert (riskcode 3), or a risk code it doesn't
+  know; also a report with no scanned site, because then nothing was tested;
+- report only (exit 0): Medium, Low and Informational alerts, and any alert
+  ZAP itself marks as a false positive (confidence 0);
+- exit 2: the report is missing or malformed. Fail closed. Stdlib only.
+"""
+from __future__ import annotations
+
+import json
+import sys
+
+RISK = {"0": "INFO", "1": "LOW", "2": "MEDIUM", "3": "HIGH"}
+BLOCKING_RISK = {"3"}
+FALSE_POSITIVE = "0"  # ZAP's confidence scale: 0 false positive, 1 low, 2 medium, 3 high, 4 confirmed
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 1:
+        print("usage: zap_gate.py ZAP_JSON", file=sys.stderr)
+        return 2
+    try:
+        with open(argv[0], encoding="utf-8") as fh:
+            report = json.load(fh)
+        if not isinstance(report, dict) or not isinstance(report.get("site"), list):
+            raise ValueError("unexpected report shape")
+        sites = report["site"]
+        if not all(isinstance(s, dict) and isinstance(s.get("alerts", []), list) for s in sites):
+            raise ValueError("unexpected site shape")
+    except Exception as exc:
+        print(f"FAIL: could not read ZAP report: {exc}", file=sys.stderr)
+        return 2
+
+    if not sites:
+        print("BLOCK  ZAP reported no sites, so the target was never scanned.")
+        return 1
+
+    blocking = reported = 0
+    for site in sites:
+        for alert in site.get("alerts", []):
+            if not isinstance(alert, dict):
+                alert = {}
+            risk = str(alert.get("riskcode", ""))
+            confidence = str(alert.get("confidence", ""))
+            name = alert.get("name") or alert.get("alert") or "?"
+            instances = alert.get("instances") or [{}]
+            first = instances[0] if isinstance(instances[0], dict) else {}
+            where = f"{first.get('method', '')} {first.get('uri', site.get('@name', '?'))}".strip()
+            line = f"{RISK.get(risk, 'UNKNOWN')} [{alert.get('pluginid', '?')}] {name} x{alert.get('count', '?')} {where}"
+            if confidence == FALSE_POSITIVE:
+                reported += 1
+                print(f"REPORT {line} (ZAP marked it a false positive)")
+            elif risk in BLOCKING_RISK or risk not in RISK:
+                blocking += 1
+                print(f"BLOCK  {line}")
+            else:
+                reported += 1
+                print(f"REPORT {line}")
+    if blocking:
+        print(f"{blocking} blocking ZAP alert(s). Fix them before merging.")
+        return 1
+    print("No blocking ZAP alerts." if not reported else f"{reported} non-blocking alert(s).")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+'''
+          sh '''#!/bin/bash -e
+            # OWASP ZAP baseline scan (DECISIONS D10, D11). Passive only: ZAP spiders the
+            # target and inspects responses; it sends no attacks.
+            # Inputs come from env (DECISIONS D7): $DAST_TARGET, $DAST_START, $DAST_RULES (DECISIONS D14).
+
+            # Local targets only. The pipeline never points a scanner at a host it doesn't run.
+            if ! printf '%s' "$DAST_TARGET" | grep -Eq '^https?://(localhost|127[.]0[.]0[.]1)(:[0-9]{1,5})?(/[A-Za-z0-9._~/%-]*)?$'; then
+              echo "dast-target must be an http(s) URL on localhost or 127.0.0.1: $DAST_TARGET"; exit 2
+            fi
+
+            # Optional rules file: lines like  10096<TAB>IGNORE<TAB>(reason it is safe to ignore).
+            # Only IGNORE is allowed, and every line needs a reason, so a silenced rule is on the record.
+            if [ -n "$DAST_RULES" ]; then
+              case "$DAST_RULES" in *..*) echo "dast-rules may not contain '..': $DAST_RULES"; exit 2;; esac
+              if ! printf '%s' "$DAST_RULES" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9._/-]*$'; then
+                echo "dast-rules must be a file path in the repo: $DAST_RULES"; exit 2
+              fi
+              [ -f "$DAST_RULES" ] || { echo "dast-rules not found: $DAST_RULES"; exit 2; }
+              bad="$(grep -Ev '^[[:space:]]*(#.*)?$|^[0-9]+[[:space:]]+IGNORE[[:space:]]+[(][^)]*[A-Za-z0-9][^)]*[)][[:space:]]*$' "$DAST_RULES" || true)"
+              if [ -n "$bad" ]; then
+                echo "dast-rules lines must look like: 10096<TAB>IGNORE<TAB>(reason). Not accepted:"; echo "$bad"; exit 2
+              fi
+              echo "Ignoring $(grep -Ec '^[0-9]+[[:space:]]+IGNORE' "$DAST_RULES" || true) ZAP rule(s) listed in $DAST_RULES."
+            fi
+
+            app_pid=""
+            stop_app() { if [ -n "$app_pid" ]; then kill "$app_pid" 2>/dev/null || true; fi; }
+            trap stop_app EXIT
+
+            if [ -n "$DAST_START" ]; then
+              # A shell script in the repo, run with bash. Not a command line, not a flag.
+              # It must keep running while the app serves (end it with exec, not &).
+              case "$DAST_START" in *..*) echo "dast-start may not contain '..': $DAST_START"; exit 2;; esac
+              if ! printf '%s' "$DAST_START" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9._/-]*[.]sh$'; then
+                echo "dast-start must be a .sh file in the repo: $DAST_START"; exit 2
+              fi
+              [ -f "$DAST_START" ] || { echo "dast-start not found: $DAST_START"; exit 2; }
+              bash "$DAST_START" > "$RUNNER_TEMP/dast-app.log" 2>&1 &
+              app_pid=$!
+            else
+              echo "No dast-start given; expecting the target to be running already."
+            fi
+
+            up=""
+            for _ in $(seq 1 60); do
+              if curl -sS --noproxy '*' -o /dev/null --max-time 5 "$DAST_TARGET" 2>/dev/null; then up=1; break; fi
+              if [ -n "$app_pid" ] && ! kill -0 "$app_pid" 2>/dev/null; then break; fi
+              sleep 2
+            done
+            if [ -z "$up" ]; then
+              echo "The target never answered at $DAST_TARGET."
+              [ -f "$RUNNER_TEMP/dast-app.log" ] && tail -n 40 "$RUNNER_TEMP/dast-app.log"
+              exit 1
+            fi
+
+            # ZAP runs as uid 1000 inside the image and writes its report to /zap/wrk.
+            wrk="$RUNNER_TEMP/zap-wrk"
+            mkdir -p "$wrk"
+            chmod 777 "$wrk"
+            rules_args=()
+            if [ -n "$DAST_RULES" ]; then
+              cp "$DAST_RULES" "$wrk/zap-rules.tsv"
+              rules_args=(-c zap-rules.tsv)
+            fi
+            code=0
+            # -silent: no add-on updates or other calls home, so only the pinned image runs.
+            docker run --rm --network host -v "$wrk:/zap/wrk:rw" "$ZAP_IMAGE" zap-baseline.py -t "$DAST_TARGET" -J zap.json -s "${rules_args[@]}" -z "-silent" || code=$?
+            # 0 = clean, 1 = FAIL rules, 2 = WARN rules; the gate decides. 3 or anything
+            # else is a scan error. Fail closed.
+            if [ "$code" -gt 2 ]; then
+              echo "zap-baseline failed with exit code $code"; exit 1
+            fi
+            # If the app died (for example the port was already taken), whatever answered
+            # was something else, and the report is about the wrong thing.
+            if [ -n "$app_pid" ] && ! kill -0 "$app_pid" 2>/dev/null; then
+              echo "dast-start exited before the scan finished; the scan may not be of this app."
+              tail -n 40 "$RUNNER_TEMP/dast-app.log"
+              exit 1
+            fi
+            mv "$wrk/zap.json" "$RUNNER_TEMP/zap.json"
+          '''
+          withEnv(["GATE_TITLE=OWASP ZAP baseline", "GATE_PY=${env.RUNNER_TEMP}/zap_gate.py", "GATE_REPORT=${env.RUNNER_TEMP}/zap.json"]) {
+            sh '''#!/bin/bash -e
+              # Run a blocking gate, keep its exit code, and copy its output to the job summary
+              # when $GITHUB_STEP_SUMMARY is set (DECISIONS D14). Needs GATE_TITLE, GATE_PY, GATE_REPORT.
+              out="$RUNNER_TEMP/gate-output.txt"
+              status=0
+              python3 "$GATE_PY" "$GATE_REPORT" > "$out" 2>&1 || status=$?
+              cat "$out"
+              if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+                if [ "$status" -eq 0 ]; then verdict="pass"; else verdict="FAIL"; fi
+                {
+                  echo "### $GATE_TITLE: $verdict"
+                  echo
+                  echo '~~~text'
+                  # Capped, and with the fence marker removed, so a long or odd line can't break the page.
+                  head -c 6000 "$out" | sed 's/~~~/---/g'
+                  echo
+                  echo '~~~'
+                  echo
+                } >> "$GITHUB_STEP_SUMMARY"
+              fi
+              exit "$status"
+            '''
+          }
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      sh 'rm -rf "$RUNNER_TEMP"'
+    }
+  }
+}

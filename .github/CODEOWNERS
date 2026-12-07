@@ -1,0 +1,6 @@
+# Changes to these paths need the owner's review.
+# GitHub only enforces this once a ruleset on main requires code owner review (not on a free private repo).
+/.github/  @andrewgoldsteinnj-code
+/src/      @andrewgoldsteinnj-code
+/gates/    @andrewgoldsteinnj-code
+/tests/    @andrewgoldsteinnj-code

@@ -1,0 +1,203 @@
+# Reusable AppSec pipeline: secrets, dependencies, SAST, an SBOM and an opt-in DAST scan.
+# Source: src/appsec.yml.in. Rendered by `python3 scripts/render.py`.
+# Step scripts live in steps/ and gates in gates/; both are written in at render time.
+# Do not edit .github/workflows/appsec.yml by hand; a test checks it matches.
+#
+# Call it from another repo (pin the ref to a full commit SHA):
+#   jobs:
+#     appsec:
+#       uses: andrewgoldsteinnj-code/appsec-pipeline/.github/workflows/appsec.yml@<sha>
+#       with:
+#         semgrep-configs: "p/python p/security-audit"
+#
+# Every tool runs as a pinned release whose sha256 (or image digest) is checked
+# before it runs. No third-party actions, no paid services, no write token.
+name: appsec
+
+on:
+  workflow_call:
+    inputs:
+      secret-scan:
+        description: "Run gitleaks over the full git history. Blocks on any finding."
+        type: boolean
+        default: true
+      dependency-scan:
+        description: "Run OSV-Scanner. Blocks on high or critical findings that have a fix."
+        type: boolean
+        default: true
+      osv-lockfiles:
+        description: "Lockfiles to scan, one per line, in OSV-Scanner's --lockfile form (e.g. requirements.txt:requirements-lock.txt). Empty means scan the repo recursively."
+        type: string
+        default: ""
+      sast:
+        description: "Run Semgrep. Blocks on ERROR findings and on scan errors."
+        type: boolean
+        default: true
+      semgrep-configs:
+        description: "Semgrep rule packs or rule files, separated by spaces."
+        type: string
+        default: "p/default"
+      sbom:
+        description: "Build a CycloneDX SBOM with Syft and upload it as an artifact. Never blocks."
+        type: boolean
+        default: true
+      sbom-retention-days:
+        description: "Days to keep the SBOM artifact. Artifacts count against the free plan's storage."
+        type: number
+        default: 14
+      dast:
+        description: "Run an OWASP ZAP baseline (passive) scan against the app on localhost. Blocks on High-risk alerts. Off by default."
+        type: boolean
+        default: false
+      dast-target:
+        description: "URL to scan. Must be http(s) on localhost or 127.0.0.1."
+        type: string
+        default: "http://127.0.0.1:8080/"
+      dast-rules:
+        description: "Optional ZAP rules file in the repo. Each line is a rule id, a tab, IGNORE, a tab and a reason in brackets. Only IGNORE is accepted."
+        type: string
+        default: ""
+      dast-start:
+        description: "Shell script in the repo, run with bash in the background, that builds and serves the app (e.g. scripts/dast-serve.sh)."
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    if: ${{ inputs.secret-scan }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      # sha256 of gitleaks_8.30.1_linux_x64.tar.gz from the official release checksums file
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks (pinned, checksum verified)
+        run: |
+          @@FILE steps/install_gitleaks.sh@@
+      - name: Scan full git history
+        # Uses the calling repo's .gitleaks.toml and .gitleaksignore if it has them.
+        run: '"$RUNNER_TEMP/gitleaks" git --redact -v .'
+
+  dependency-scan:
+    if: ${{ inputs.dependency-scan }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OSV_SCANNER_VERSION: "2.7.1"
+      # sha256 of osv-scanner_linux_amd64 from the official v2.7.1 osv-scanner_SHA256SUMS file
+      OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+      OSV_LOCKFILES: ${{ inputs.osv-lockfiles }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install OSV-Scanner (pinned, checksum verified)
+        run: |
+          @@FILE steps/install_osv_scanner.sh@@
+      - name: Write the blocking gate
+        run: |
+          cat > "$RUNNER_TEMP/osv_gate.py" <<'GATE_EOF'
+          @@FILE gates/osv_gate.py@@
+          GATE_EOF
+      - name: Scan dependencies
+        run: |
+          @@FILE steps/osv_scan.sh@@
+      - name: Apply the blocking threshold
+        env:
+          GATE_TITLE: OSV-Scanner
+          GATE_PY: ${{ runner.temp }}/osv_gate.py
+          GATE_REPORT: ${{ runner.temp }}/osv.json
+        run: |
+          @@FILE steps/run_gate.sh@@
+
+  sast:
+    if: ${{ inputs.sast }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # semgrep/semgrep:1.188.0, pinned by digest so the image can't change under the tag
+      SEMGREP_IMAGE: semgrep/semgrep@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8
+      SEMGREP_CONFIGS: ${{ inputs.semgrep-configs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write the blocking gate
+        run: |
+          cat > "$RUNNER_TEMP/semgrep_gate.py" <<'GATE_EOF'
+          @@FILE gates/semgrep_gate.py@@
+          GATE_EOF
+      - name: Semgrep scan
+        run: |
+          @@FILE steps/semgrep_scan.sh@@
+      - name: Apply the blocking threshold
+        env:
+          GATE_TITLE: Semgrep
+          GATE_PY: ${{ runner.temp }}/semgrep_gate.py
+          GATE_REPORT: ${{ runner.temp }}/semgrep.json
+        run: |
+          @@FILE steps/run_gate.sh@@
+
+  sbom:
+    if: ${{ inputs.sbom }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SYFT_VERSION: "1.57.2"
+      # sha256 of syft_1.57.2_linux_amd64.tar.gz from the official syft_1.57.2_checksums.txt
+      SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Syft (pinned, checksum verified)
+        run: |
+          @@FILE steps/install_syft.sh@@
+      - name: Build the SBOM
+        env:
+          SYFT_CHECK_FOR_APP_UPDATE: "false"
+        run: '"$RUNNER_TEMP/syft" scan dir:. -o "cyclonedx-json=$RUNNER_TEMP/sbom.cdx.json"'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-cyclonedx
+          path: ${{ runner.temp }}/sbom.cdx.json
+          retention-days: ${{ inputs.sbom-retention-days }}
+          if-no-files-found: error
+
+  dast:
+    if: ${{ inputs.dast }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # ghcr.io/zaproxy/zaproxy:stable (ZAP 2.17.1), pinned by digest so the image can't change under the tag
+      ZAP_IMAGE: ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+      DAST_TARGET: ${{ inputs.dast-target }}
+      DAST_START: ${{ inputs.dast-start }}
+      DAST_RULES: ${{ inputs.dast-rules }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write the blocking gate
+        run: |
+          cat > "$RUNNER_TEMP/zap_gate.py" <<'GATE_EOF'
+          @@FILE gates/zap_gate.py@@
+          GATE_EOF
+      - name: ZAP baseline scan
+        run: |
+          @@FILE steps/zap_scan.sh@@
+      - name: Apply the blocking threshold
+        env:
+          GATE_TITLE: OWASP ZAP baseline
+          GATE_PY: ${{ runner.temp }}/zap_gate.py
+          GATE_REPORT: ${{ runner.temp }}/zap.json
+        run: |
+          @@FILE steps/run_gate.sh@@
