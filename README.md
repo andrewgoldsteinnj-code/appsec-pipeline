@@ -53,7 +53,7 @@ The `dast` job checks out the repo, runs `dast-start`, waits up to two minutes f
 
 ## Run it locally before every push
 
-GitHub Actions can be unavailable (a billing or spending limit stops every job, so checks show red even when the code is fine). `scripts/check.sh` runs the same stages, pins and gates on your machine, so you know the result before anything is posted:
+`scripts/check.sh` runs the same stages, pins and gates on your machine, so you know the result before anything is pushed:
 
 ```
 scripts/check.sh                 # tests, secrets, deps, sast; prints a PASS/FAIL line per stage
@@ -62,7 +62,7 @@ scripts/check.sh --skip sast     # leave a stage out; the summary says SKIPPED
 scripts/check.sh --install-hook  # run it on every git push (skip once with git push --no-verify)
 ```
 
-Run it before every push or PR and paste the summary block into the PR body. Any FAIL exits 1. It needs bash, git, curl, python3 and Docker (Semgrep runs in its pinned image); a missing Docker is a FAIL, not a silent pass. Tools are downloaded once, sha256-checked, into `~/.cache/appsec-check/`. Per-repo settings (test command, lockfiles, Semgrep packs) go in `.appsec-check.env`. The file is rendered from `src/check.sh.in` like the workflow, so edit that and run `python3 scripts/render.py`; to adopt it elsewhere, copy `scripts/check.sh` and write that repo's `.appsec-check.env`. It does not run DAST. The Actions workflows stay as they are and run again once billing is fixed.
+Run it before every push or PR and paste the summary block into the PR body. Any FAIL exits 1. It needs bash, git, curl, python3 and Docker (Semgrep runs in its pinned image); a missing Docker is a FAIL, not a silent pass. Tools are downloaded once, sha256-checked, into `~/.cache/appsec-check/`. Per-repo settings (test command, lockfiles, Semgrep packs) go in `.appsec-check.env`. The file is rendered from `src/check.sh.in` like the workflow, so edit that and run `python3 scripts/render.py`; to adopt it elsewhere, copy `scripts/check.sh` and write that repo's `.appsec-check.env`. It does not run DAST.
 
 ## Jenkins
 
@@ -97,13 +97,13 @@ Cost: each run is about four extra jobs, five with DAST. Private repos on GitHub
 ## Known limits
 
 - **Public on purpose.** GitHub doesn't let a public repo call a workflow from a private one, so this repo is public so that public repos can use it. Anything in its history is public too.
-- **No CodeQL, no rulesets, no required checks.** CodeQL and branch rulesets need a paid plan on private repos. Nothing stops a merge with a red pipeline except Andrew merging by hand.
+- **No CodeQL, no rulesets, no required checks.** CodeQL and branch rulesets need a paid plan on private repos. Nothing stops a merge with a red pipeline except the reviewer.
 - **Semgrep rules aren't pinned.** Registry packs are fetched at run time, so a rule update can change results between runs. The image itself is pinned.
 - **Dependabot can't update the scanners.** It updates action SHAs but not the binary versions, checksums or the Semgrep digest; those are bumped by hand (DECISIONS D6). And it edits the rendered workflow, so its PRs need the change copied into `src/` and a re-render.
 - **No AI triage yet.** The original idea has an agent triage findings and comment on PRs, with precision measured. That needs a write token and a model API, so it is in NEXT.md.
 - **DAST is a baseline only.** Passive rules from the release add-on, no active attacks, no login. ZAP's beta passive rules don't run because `-silent` stops the add-on download (D11). The rules file can silence single rules but not promote them: only `IGNORE` is accepted (D14).
 - **The `dast` job can't install anything first.** `dast-start` runs with the tools the runner already has. A repo that needs a specific Node or Python version has to handle it in that script.
-- **Jenkins was tested once, locally.** One Jenkins version, one agent (the controller itself, running as root with the Docker socket mounted). Gitleaks needs the full history, so the Jenkins checkout must not be shallow. With Docker run through a socket from a containerized agent, the workspace path must be the same inside and outside the container. The sandbox's egress proxy needed a wrapper around `docker` for the test; that wrapper is not in this repo.
+- **Jenkins was tested once, locally.** One Jenkins version, one agent (the controller itself, running as root with the Docker socket mounted). Gitleaks needs the full history, so the Jenkins checkout must not be shallow. With Docker run through a socket from a containerized agent, the workspace path must be the same inside and outside the container. The test setup used a wrapper around `docker` that is not in this repo.
 - **`scripts/check.sh` copies drift.** Each adopting repo holds its own copy, with the pins inside it. Re-copy it when the pins here change (DECISIONS D6 pins are still bumped by hand). It covers tests, secrets, deps, SAST and the SBOM, not DAST.
 - **The GitHub Actions `dast` job hasn't run on GitHub.** Its step script was run locally with the real ZAP image (PROGRESS.md), but not on a GitHub runner.
 - **Findings are logs and a job summary, not issues.** Results print in the job log, the gate output is copied to each job's summary page on GitHub (not in Jenkins), and the SBOM is an artifact. Code scanning alerts (SARIF upload) need GitHub Advanced Security on private repos.
