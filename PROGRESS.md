@@ -31,3 +31,6 @@
 - `steps/run_gate.sh`: the three gates now also write to the job summary on GitHub. Same exit codes. Rendered into the workflow and the Jenkinsfile.
 - `dast-rules` input (and `DAST_RULES` in Jenkins): IGNORE-only rules file with a reason on every line. 17 new tests run the real step in bash (177 pass).
 - Not run on GitHub (Actions billing). The summary step's real bash behavior is tested locally.
+
+## 2026-12-16: portfolio wording cleanup
+- Removed billing talk and sandbox detail from the README.
