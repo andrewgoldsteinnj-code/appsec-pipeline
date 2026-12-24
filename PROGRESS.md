@@ -34,3 +34,8 @@
 
 ## 2026-12-16: portfolio wording cleanup
 - Removed billing talk and sandbox detail from the README.
+
+## 2026-12-16: AI triage harness (D19)
+- `triage/` (prompt, models, measure, comment, CLI), 24 synthetic labelled findings, scripted answers. Suite is at 193 passing, up from 174 (19 new, some parametrised).
+- Broke it on purpose: loosen reply parsing (caught), remove the end-marker cleanup (caught), remove the mention escape (caught), stop counting unsafe dismissals (3 tests failed).
+- Not built: model client, API key use, workflow job, comment posting, real labelled set.

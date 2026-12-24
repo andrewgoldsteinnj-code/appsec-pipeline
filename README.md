@@ -51,6 +51,19 @@ A ready-made caller is in [`examples/`](examples/).
 
 The `dast` job checks out the repo, runs `dast-start`, waits up to two minutes for `dast-target` to answer, then runs `zap-baseline.py` against it. The baseline scan spiders the app and inspects the responses; it sends no attacks. ZAP runs with `-silent`, so it uses only what is in the pinned image and fetches no add-on updates. The gate blocks on High alerts and prints the rest (DECISIONS D10, D11).
 
+## AI triage harness (not wired into the workflow)
+
+`triage/` is the testable half of the "agent triages, human merges" idea (DECISIONS D19). It builds the prompt, reads a model's answer strictly, renders a PR comment and measures answers against a hand-labelled set. It has no model client, no API key and posts nothing.
+
+    python -m triage measure triage/labelled/synthetic.json --answers triage/labelled/scripted_answers.json
+
+- The prompt puts scanner and repo text in one JSON block marked as data; a finding that contains the end marker is neutralised.
+- A reply that is not exactly `{"verdict", "reason"}` counts as `needs_human`.
+- The number to watch is `unsafe_dismissals`: a real finding called a false positive. The command exits 1 if there are more than `--max-unsafe` (default 0).
+- The 24 labelled findings are **synthetic, on fictional code, and labelled by Claude, not by a person**. The scripted answers are wrong on purpose in four places (one unsafe dismissal). The result (agreement 0.875, false-positive precision 0.875) shows the harness works. It says nothing about any real model or about real repos.
+
+To go live (see NEXT.md): a real labelled set from real repos, a model client with an API key and a spend cap, and a job with `pull-requests: write` on same-repo PRs. None of that is here.
+
 ## Run it locally before every push
 
 `scripts/check.sh` runs the same stages, pins and gates on your machine, so you know the result before anything is pushed:
@@ -109,3 +122,4 @@ Cost: each run is about four extra jobs, five with DAST. Private repos on GitHub
 - **Findings are logs and a job summary, not issues.** Results print in the job log, the gate output is copied to each job's summary page on GitHub (not in Jenkins), and the SBOM is an artifact. Code scanning alerts (SARIF upload) need GitHub Advanced Security on private repos.
 
 Built with Claude Code and reviewed by Andrew Goldstein.
+- AI triage is a harness only: no model client, no workflow job, no comments posted. Its labelled set is synthetic and labelled by Claude (D19).
