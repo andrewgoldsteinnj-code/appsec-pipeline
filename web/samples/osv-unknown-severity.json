@@ -1,0 +1,50 @@
+{
+  "note": "SAMPLE: written by hand for the gate explorer, not produced by a scanner. The values are made up. The field names follow the report format the gate reads.",
+  "results": [
+    {
+      "source": {
+        "path": "/sample/requirements-lock.txt",
+        "type": "lockfile"
+      },
+      "packages": [
+        {
+          "package": {
+            "name": "sample-cache-lib",
+            "version": "5.0.0",
+            "ecosystem": "PyPI"
+          },
+          "vulnerabilities": [
+            {
+              "id": "SAMPLE-PYSEC-0003",
+              "aliases": [
+                "SAMPLE-CVE-0006"
+              ],
+              "summary": "Sample entry: no severity has been published yet",
+              "affected": [
+                {
+                  "package": {
+                    "name": "sample-cache-lib",
+                    "ecosystem": "PyPI"
+                  },
+                  "ranges": [
+                    {
+                      "type": "ECOSYSTEM",
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "5.0.1"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

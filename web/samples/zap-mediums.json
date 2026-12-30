@@ -1,0 +1,79 @@
+{
+  "note": "SAMPLE: written by hand for the gate explorer, not produced by a scanner. The values are made up. The field names follow the report format the gate reads.",
+  "@programName": "ZAP",
+  "@version": "2.17.1",
+  "site": [
+    {
+      "@name": "http://localhost:8080",
+      "@host": "localhost",
+      "@port": "8080",
+      "@ssl": "false",
+      "alerts": [
+        {
+          "pluginid": "10038",
+          "alertRef": "10038",
+          "alert": "Content Security Policy (CSP) Header Not Set",
+          "name": "Content Security Policy (CSP) Header Not Set",
+          "riskcode": "2",
+          "confidence": "3",
+          "riskdesc": "Medium (High)",
+          "instances": [
+            {
+              "uri": "http://localhost:8080/",
+              "method": "GET"
+            }
+          ],
+          "count": "4"
+        },
+        {
+          "pluginid": "10020",
+          "alertRef": "10020",
+          "alert": "Missing Anti-clickjacking Header",
+          "name": "Missing Anti-clickjacking Header",
+          "riskcode": "2",
+          "confidence": "2",
+          "riskdesc": "Medium (Medium)",
+          "instances": [
+            {
+              "uri": "http://localhost:8080/",
+              "method": "GET"
+            }
+          ],
+          "count": "2"
+        },
+        {
+          "pluginid": "10063",
+          "alertRef": "10063",
+          "alert": "Permissions Policy Header Not Set",
+          "name": "Permissions Policy Header Not Set",
+          "riskcode": "1",
+          "confidence": "2",
+          "riskdesc": "Low (Medium)",
+          "instances": [
+            {
+              "uri": "http://localhost:8080/",
+              "method": "GET"
+            }
+          ],
+          "count": "5"
+        },
+        {
+          "pluginid": "10049",
+          "alertRef": "10049",
+          "alert": "Non-Storable Content",
+          "name": "Non-Storable Content",
+          "riskcode": "0",
+          "confidence": "2",
+          "riskdesc": "Informational (Medium)",
+          "instances": [
+            {
+              "uri": "http://localhost:8080/",
+              "method": "GET"
+            }
+          ],
+          "count": "3"
+        }
+      ]
+    }
+  ]
+}

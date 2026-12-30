@@ -1,0 +1,166 @@
+{
+  "note": "SAMPLE: written by hand for the gate explorer, not produced by a scanner. The values are made up. The field names follow the report format the gate reads.",
+  "results": [
+    {
+      "source": {
+        "path": "/sample/requirements-lock.txt",
+        "type": "lockfile"
+      },
+      "packages": [
+        {
+          "package": {
+            "name": "sample-template-engine",
+            "version": "3.1.0",
+            "ecosystem": "PyPI"
+          },
+          "vulnerabilities": [
+            {
+              "id": "SAMPLE-GHSA-dddd-eeee-ffff",
+              "aliases": [
+                "SAMPLE-CVE-0003"
+              ],
+              "summary": "Sample entry: a crafted template can use a lot of memory",
+              "affected": [
+                {
+                  "package": {
+                    "name": "sample-template-engine",
+                    "ecosystem": "PyPI"
+                  },
+                  "ranges": [
+                    {
+                      "type": "ECOSYSTEM",
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "3.1.2"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "database_specific": {
+                "severity": "MODERATE"
+              }
+            }
+          ],
+          "groups": [
+            {
+              "ids": [
+                "SAMPLE-GHSA-dddd-eeee-ffff"
+              ],
+              "aliases": [
+                "SAMPLE-GHSA-dddd-eeee-ffff",
+                "SAMPLE-CVE-0003"
+              ],
+              "max_severity": "5.3"
+            }
+          ]
+        },
+        {
+          "package": {
+            "name": "sample-image-lib",
+            "version": "0.9.1",
+            "ecosystem": "PyPI"
+          },
+          "vulnerabilities": [
+            {
+              "id": "SAMPLE-GHSA-gggg-hhhh-iiii",
+              "aliases": [
+                "SAMPLE-CVE-0004"
+              ],
+              "summary": "Sample entry: a crafted file can crash the decoder. No fixed release yet",
+              "affected": [
+                {
+                  "package": {
+                    "name": "sample-image-lib",
+                    "ecosystem": "PyPI"
+                  },
+                  "ranges": [
+                    {
+                      "type": "ECOSYSTEM",
+                      "events": [
+                        {
+                          "introduced": "0"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "database_specific": {
+                "severity": "HIGH"
+              }
+            }
+          ],
+          "groups": [
+            {
+              "ids": [
+                "SAMPLE-GHSA-gggg-hhhh-iiii"
+              ],
+              "aliases": [
+                "SAMPLE-GHSA-gggg-hhhh-iiii",
+                "SAMPLE-CVE-0004"
+              ],
+              "max_severity": "7.5"
+            }
+          ]
+        },
+        {
+          "package": {
+            "name": "sample-markdown-lib",
+            "version": "6.0.0",
+            "ecosystem": "PyPI"
+          },
+          "vulnerabilities": [
+            {
+              "id": "SAMPLE-GHSA-jjjj-kkkk-llll",
+              "aliases": [
+                "SAMPLE-CVE-0005"
+              ],
+              "summary": "Sample entry: slow handling of a long line",
+              "affected": [
+                {
+                  "package": {
+                    "name": "sample-markdown-lib",
+                    "ecosystem": "PyPI"
+                  },
+                  "ranges": [
+                    {
+                      "type": "ECOSYSTEM",
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "6.0.1"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "database_specific": {
+                "severity": "LOW"
+              }
+            }
+          ],
+          "groups": [
+            {
+              "ids": [
+                "SAMPLE-GHSA-jjjj-kkkk-llll"
+              ],
+              "aliases": [
+                "SAMPLE-GHSA-jjjj-kkkk-llll",
+                "SAMPLE-CVE-0005"
+              ],
+              "max_severity": "3.1"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

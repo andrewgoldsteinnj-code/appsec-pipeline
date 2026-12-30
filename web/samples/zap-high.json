@@ -1,0 +1,79 @@
+{
+  "note": "SAMPLE: written by hand for the gate explorer, not produced by a scanner. The values are made up. The field names follow the report format the gate reads.",
+  "@programName": "ZAP",
+  "@version": "2.17.1",
+  "site": [
+    {
+      "@name": "http://localhost:8080",
+      "@host": "localhost",
+      "@port": "8080",
+      "@ssl": "false",
+      "alerts": [
+        {
+          "pluginid": "10062",
+          "alertRef": "10062",
+          "alert": "PII Disclosure",
+          "name": "PII Disclosure",
+          "riskcode": "3",
+          "confidence": "3",
+          "riskdesc": "High (High)",
+          "instances": [
+            {
+              "uri": "http://localhost:8080/account",
+              "method": "GET"
+            }
+          ],
+          "count": "1"
+        },
+        {
+          "pluginid": "10097",
+          "alertRef": "10097",
+          "alert": "Hash Disclosure - MD5 Crypt",
+          "name": "Hash Disclosure - MD5 Crypt",
+          "riskcode": "3",
+          "confidence": "1",
+          "riskdesc": "High (Low)",
+          "instances": [
+            {
+              "uri": "http://localhost:8080/users",
+              "method": "GET"
+            }
+          ],
+          "count": "1"
+        },
+        {
+          "pluginid": "10038",
+          "alertRef": "10038",
+          "alert": "Content Security Policy (CSP) Header Not Set",
+          "name": "Content Security Policy (CSP) Header Not Set",
+          "riskcode": "2",
+          "confidence": "3",
+          "riskdesc": "Medium (High)",
+          "instances": [
+            {
+              "uri": "http://localhost:8080/",
+              "method": "GET"
+            }
+          ],
+          "count": "4"
+        },
+        {
+          "pluginid": "10049",
+          "alertRef": "10049",
+          "alert": "Non-Storable Content",
+          "name": "Non-Storable Content",
+          "riskcode": "0",
+          "confidence": "2",
+          "riskdesc": "Informational (Medium)",
+          "instances": [
+            {
+              "uri": "http://localhost:8080/",
+              "method": "GET"
+            }
+          ],
+          "count": "3"
+        }
+      ]
+    }
+  ]
+}

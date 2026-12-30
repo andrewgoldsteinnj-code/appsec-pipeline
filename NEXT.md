@@ -12,3 +12,5 @@ Ideas that are out of scope for v0.1. Each one needs Andrew's go-ahead.
 - **Authenticated and active DAST.** A context file for logged-in scans, and `zap-full-scan.py` against a disposable local build. Active scanning sends attacks, so local targets only, and it needs its own threshold.
 - **Run Node apps in the `dast` job.** The start script uses whatever the runner has. A `dast-node-version` input would need `actions/setup-node`, a new pinned action.
 - **Jenkins agent image.** A pinned agent image with bash, curl, python3 and the docker CLI, so callers don't build their own.
+- **Real scanner reports on the gate page.** The sample reports on `web/` are hand-written. Once a public repo has a clean run, add one real report per scanner, after checking each holds nothing private, and say which run it came from.
+- **One source for the gate logic.** The page's copy of the gates is written by hand and checked against the Python by tests (D20). A copy made from the Python, or one shared source, would remove the drift risk. It needs a build step or a new tool, so it needs approval.

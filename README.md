@@ -85,6 +85,16 @@ It needs a Linux agent with bash, curl, tar, sha256sum, python3 and a docker CLI
 
 Tested on Jenkins 2.580.3 (LTS, JDK 21) in Docker on Dec 6: a clean copy of a small Node demo app passed, and a copy with a planted secret, vulnerable dependencies, `shell=True` and a page with a test card number failed in all four gate stages. Details in PROGRESS.md.
 
+## Try the gates in a browser
+
+`web/` is a page that runs a JavaScript copy of the three gate scripts (DECISIONS D20). You pick a situation, such as an old dependency or a scan that broke, or edit a sample scanner report, and it shows what each gate prints, how it exits, and which of the five jobs fail. You can also move the blocking line on the page to see what it would change. Every report on it is a hand-written sample, and it makes no network requests.
+
+```
+python3 -m http.server --bind 127.0.0.1 --directory web 8080     # then open http://127.0.0.1:8080/
+```
+
+The page's copy is checked against the Python gates by tests that run both on the same reports and fail on any difference, and by a script that edits the copy wrongly on purpose to see whether the tests notice. [web/README.md](web/README.md) has the files, those results and where the copy differs from the Python.
+
 ## How it is built
 
 A called workflow runs in the caller's checkout, so it can't read scripts from this repo. The gates in [`gates/`](gates/) and the step scripts in [`steps/`](steps/) are written into the workflow and the Jenkinsfile at render time: edit [`src/appsec.yml.in`](src/appsec.yml.in), [`src/Jenkinsfile.in`](src/Jenkinsfile.in), a step or a gate, then run `python3 scripts/render.py`. A test fails if either committed file is stale (DECISIONS D2, D12).
@@ -95,7 +105,7 @@ python3 scripts/render.py --check
 pytest -q
 ```
 
-The tests cover the gates (thresholds, aliases, fail-closed cases), the render step, the Jenkinsfile (same pins as the workflow, single-quoted `sh` steps, every step script present), workflow hygiene (SHA pins, read-only token, no persisted credentials, checksums, timeouts, no `${{ }}` inside scripts), and the input handling, by running the real step scripts in bash against stub scanners. This repo's own CI runs the pipeline on itself.
+The tests cover the gates (thresholds, aliases, fail-closed cases), the render step, the Jenkinsfile (same pins as the workflow, single-quoted `sh` steps, every step script present), workflow hygiene (SHA pins, read-only token, no persisted credentials, checksums, timeouts, no `${{ }}` inside scripts), and the input handling, by running the real step scripts in bash against stub scanners. This repo's own CI runs the pipeline on itself. The tests for the browser page (`tests/test_web_*.py`) run its copy of the gates with node, so they are skipped on a machine without node and fail in CI if node is missing.
 
 ## Adoption
 
@@ -120,6 +130,7 @@ Cost: each run is about four extra jobs, five with DAST. Private repos on GitHub
 - **`scripts/check.sh` copies drift.** Each adopting repo holds its own copy, with the pins inside it. Re-copy it when the pins here change (DECISIONS D6 pins are still bumped by hand). It covers tests, secrets, deps, SAST and the SBOM, not DAST.
 - **The GitHub Actions `dast` job hasn't run on GitHub.** Its step script was run locally with the real ZAP image (PROGRESS.md), but not on a GitHub runner.
 - **Findings are logs and a job summary, not issues.** Results print in the job log, the gate output is copied to each job's summary page on GitHub (not in Jenkins), and the SBOM is an artifact. Code scanning alerts (SARIF upload) need GitHub Advanced Security on private repos.
+- **AI triage is a harness only.** No model client, no workflow job, no comments posted. Its labelled set is synthetic and labelled by Claude (D19).
+- **The browser page runs a copy of the gates, not the gates.** It is JavaScript beside the Python, kept honest by tests and not by sharing code, and it differs in a few small ways that `web/README.md` lists (the wording of a JSON error, the NaN and Infinity words, how large numbers print). It runs the gates only, never gitleaks, OSV-Scanner, Semgrep, Syft or ZAP, and its reports are hand-written samples, so it says nothing about what a scanner would find in your repo. Its moved-line controls are a what-if on the page; the real gates do not take them (D20).
 
 Built with Claude Code and reviewed by Andrew Goldstein.
-- AI triage is a harness only: no model client, no workflow job, no comments posted. Its labelled set is synthetic and labelled by Claude (D19).

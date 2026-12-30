@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>AppSec Pipeline: try the gates</title>
+<meta name="description" content="Pick a scanner report and see which of the pipeline's three blocking gates stops the merge, and why. Runs in your browser. No server, no network.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>AppSec Pipeline: try the gates</h1>
+  <p class="lede">The pipeline runs five security jobs on a repo. Three of them end in a small script, a gate, that reads a scanner's report and decides whether the change may merge. On this page you choose a situation, or edit the scanner reports yourself, and see what each gate prints and which jobs fail. It runs a JavaScript copy of the three gate scripts in your browser. No server runs, nothing leaves your browser, and every report here is a made-up sample.</p>
+  <noscript><p class="notice">This page needs JavaScript to run the gates. It sends nothing anywhere.</p></noscript>
+
+  <section aria-labelledby="h-pick">
+    <h2 id="h-pick">1. Pick a situation</h2>
+    <p>Each situation fills in a sample report for every gate. You can change any report below afterwards.</p>
+    <label for="scenario">Situation</label>
+    <select id="scenario"></select>
+    <p class="meta" id="scenario-note"></p>
+    <fieldset class="switches">
+      <legend>The two jobs that do not read a report on this page</legend>
+      <label class="check"><input type="checkbox" id="secrets"> A secret is in the git history. gitleaks scans the whole history and blocks on any finding.</label>
+      <label class="check"><input type="checkbox" id="dast"> Turn the web scan on. It is off unless a repo asks for it, and it needs the app running on localhost.</label>
+    </fieldset>
+  </section>
+
+  <section aria-labelledby="h-run">
+    <h2 id="h-run">2. The run</h2>
+    <p>All five jobs run, whatever the others do. If any job fails, the run fails, so one failure does not hide another. The software bill of materials (SBOM) job only records what shipped and never blocks.</p>
+    <ul class="stages" id="stages"></ul>
+    <p class="verdict" id="verdict" aria-live="polite"></p>
+    <p class="notice" id="line-warning" hidden>You moved a line in one of the gate panels below. The result above uses your line, which is not what the pipeline does today.</p>
+    <p class="buttons"><button type="button" id="run">Run the pipeline</button></p>
+  </section>
+
+  <section aria-labelledby="h-gates">
+    <h2 id="h-gates">3. The three gates</h2>
+    <p>Each panel holds the report the gate reads. The gate prints one line per finding, then a summary, and exits with 0 (pass), 1 (blocked) or 2 (the report could not be read, or the scan itself failed). Both 1 and 2 fail the job. Edit a report and press Run, or leave the box and the page runs it for you.</p>
+
+    <section class="gate" aria-labelledby="h-osv">
+      <h3 id="h-osv">Dependencies: OSV-Scanner and <code>gates/osv_gate.py</code></h3>
+      <p>OSV-Scanner lists the known vulnerabilities in a repo's lockfile. The gate blocks a finding that is HIGH or CRITICAL and has a fixed release. It also blocks one with no known severity that has a fix, because it cannot tell how bad that is. Medium, low and no-fix findings are reported. Two ids that are aliases of each other count as one finding at the higher severity. A report in the wrong shape fails closed. The reasons are in DECISIONS D3.</p>
+      <label for="osv-sample">Sample report</label>
+      <select id="osv-sample"></select>
+      <p class="meta" id="osv-note"></p>
+      <label for="osv-text">Report</label>
+      <textarea id="osv-text" rows="12" maxlength="200000" spellcheck="false"></textarea>
+      <p class="buttons">
+        <button type="button" id="osv-run">Run the gate</button>
+        <button type="button" id="osv-reset">Put the sample back</button>
+      </p>
+      <div id="osv-result" class="result"></div>
+      <details>
+        <summary>Move the line (this page only)</summary>
+        <p class="meta">These controls change only what this page shows. The real gate is fixed at the line in DECISIONS D3. Moving it for real means editing the gate, its tests and that decision.</p>
+        <label for="osv-from">Block from this severity up</label>
+        <select id="osv-from">
+          <option value="CRITICAL">CRITICAL only</option>
+          <option value="HIGH" selected>HIGH and above (the pipeline today)</option>
+          <option value="MEDIUM">MEDIUM and above</option>
+          <option value="LOW">LOW and above</option>
+        </select>
+        <label class="check"><input type="checkbox" id="osv-unknown" checked> A finding with no readable severity blocks (the pipeline today)</label>
+        <label class="check"><input type="checkbox" id="osv-needfix" checked> Block only when a fixed release exists (the pipeline today)</label>
+        <p class="buttons"><button type="button" id="osv-today">Put the line back to today's</button></p>
+        <h4>The samples under today's line and under yours</h4>
+        <div class="scroll" id="osv-flips"></div>
+      </details>
+    </section>
+
+    <section class="gate" aria-labelledby="h-semgrep">
+      <h3 id="h-semgrep">Code: Semgrep and <code>gates/semgrep_gate.py</code></h3>
+      <p>Semgrep reads the source for risky patterns. The gate blocks ERROR findings (newer rules say HIGH or CRITICAL), a severity it does not know, and a scan that hit an error. It reports WARNING and INFO findings (newer rules say MEDIUM and LOW). A report in the wrong shape fails closed. The reasons are in DECISIONS D4.</p>
+      <label for="semgrep-sample">Sample report</label>
+      <select id="semgrep-sample"></select>
+      <p class="meta" id="semgrep-note"></p>
+      <label for="semgrep-text">Report</label>
+      <textarea id="semgrep-text" rows="12" maxlength="200000" spellcheck="false"></textarea>
+      <p class="buttons">
+        <button type="button" id="semgrep-run">Run the gate</button>
+        <button type="button" id="semgrep-reset">Put the sample back</button>
+      </p>
+      <div id="semgrep-result" class="result"></div>
+      <details>
+        <summary>Move the line (this page only)</summary>
+        <p class="meta">These controls change only what this page shows. The real gate is fixed at the line in DECISIONS D4. Moving it for real means editing the gate, its tests and that decision.</p>
+        <label for="semgrep-from">Block from this severity up</label>
+        <select id="semgrep-from">
+          <option value="top" selected>ERROR, HIGH and CRITICAL (the pipeline today)</option>
+          <option value="middle">Also WARNING and MEDIUM</option>
+          <option value="low">Also INFO and LOW</option>
+        </select>
+        <label class="check"><input type="checkbox" id="semgrep-unknown" checked> A severity the gate does not know blocks (the pipeline today)</label>
+        <p class="buttons"><button type="button" id="semgrep-today">Put the line back to today's</button></p>
+        <h4>The samples under today's line and under yours</h4>
+        <div class="scroll" id="semgrep-flips"></div>
+      </details>
+    </section>
+
+    <section class="gate" aria-labelledby="h-zap">
+      <h3 id="h-zap">Web app: OWASP ZAP and <code>gates/zap_gate.py</code></h3>
+      <p>ZAP runs a passive baseline scan of the running app: it visits the pages and inspects the responses, and sends no attacks. The gate blocks High risk alerts, a risk code it does not know, and a report with no scanned site, because then nothing was tested. Medium, low, informational and false-positive alerts are reported. A report in the wrong shape fails closed. The reasons are in DECISIONS D10. This job runs only when the web scan is turned on above, so with it off the result below does not count.</p>
+      <label for="zap-sample">Sample report</label>
+      <select id="zap-sample"></select>
+      <p class="meta" id="zap-note"></p>
+      <label for="zap-text">Report</label>
+      <textarea id="zap-text" rows="12" maxlength="200000" spellcheck="false"></textarea>
+      <p class="buttons">
+        <button type="button" id="zap-run">Run the gate</button>
+        <button type="button" id="zap-reset">Put the sample back</button>
+      </p>
+      <div id="zap-result" class="result"></div>
+      <details>
+        <summary>Move the line (this page only)</summary>
+        <p class="meta">These controls change only what this page shows. The real gate is fixed at the line in DECISIONS D10. Moving it for real means editing the gate, its tests and that decision.</p>
+        <label for="zap-from">Block from this risk up</label>
+        <select id="zap-from">
+          <option value="3" selected>High, risk code 3 (the pipeline today)</option>
+          <option value="2">Medium, risk code 2, and above</option>
+          <option value="1">Low, risk code 1, and above</option>
+          <option value="0">Informational, risk code 0, and above</option>
+        </select>
+        <label class="check"><input type="checkbox" id="zap-fp"> Alerts ZAP marked as false positives count too (the pipeline today: they do not)</label>
+        <label class="check"><input type="checkbox" id="zap-nosite" checked> A report with no scanned site blocks (the pipeline today)</label>
+        <p class="buttons"><button type="button" id="zap-today">Put the line back to today's</button></p>
+        <h4>The samples under today's line and under yours</h4>
+        <div class="scroll" id="zap-flips"></div>
+      </details>
+    </section>
+  </section>
+
+  <footer>
+    <p>Every report here is a hand-written sample. Packages, rules, ids and addresses are made up, and the field names follow the report format each gate reads. The real pipeline is a reusable GitHub Actions workflow and a Jenkinsfile, with each tool pinned and checked before it runs. See the <a href="https://github.com/andrewgoldsteinnj-code/appsec-pipeline">code on GitHub</a>.</p>
+    <p>Limits: this page is a copy of the Python gates, kept honest by a test that runs both on the same reports and compares what they print and how they exit, not the Python itself. The wording after a colon in a "could not read the report" message comes from your browser's JSON reader. Python also accepts the JSON words NaN and Infinity, and prints 1.0 where this page prints 1. The page runs the gates only. It does not run gitleaks, OSV-Scanner, Semgrep, Syft or ZAP, so what a scanner would find in your code is not tested here. The secret and web switches stand in for those jobs. The moved lines and the reasons shown beside each finding are this page's own, and are not part of the pipeline. Built with Claude Code.</p>
+  </footer>
+</main>
+<script src="gates.js"></script>
+<script src="samples.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

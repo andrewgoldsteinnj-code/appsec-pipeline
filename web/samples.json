@@ -1,0 +1,178 @@
+{
+  "gates": {
+    "osv": {
+      "samples": [
+        {
+          "id": "osv-clean",
+          "title": "Clean: nothing found",
+          "note": "OSV-Scanner found no known vulnerability in the lockfile."
+        },
+        {
+          "id": "osv-high-with-fix",
+          "title": "Four findings, two of them blocking",
+          "note": "A HIGH and a CRITICAL that each have a fixed release block. A MEDIUM with a fix and a HIGH with no fix yet are reported only. The HIGH is listed under two ids that are aliases of each other, and counts once."
+        },
+        {
+          "id": "osv-reported-only",
+          "title": "Medium, low and no-fix only",
+          "note": "Nothing here has both a high severity and a fixed release, so the gate reports the findings and passes."
+        },
+        {
+          "id": "osv-unknown-severity",
+          "title": "No severity published, a fix exists",
+          "note": "The advisory has no severity yet. The gate cannot tell how bad it is, so it blocks while a fix exists."
+        },
+        {
+          "id": "osv-broken",
+          "title": "Not the shape the gate expects",
+          "note": "The results field is text where a list belongs. The gate fails closed."
+        }
+      ]
+    },
+    "semgrep": {
+      "samples": [
+        {
+          "id": "semgrep-clean",
+          "title": "Clean: nothing found",
+          "note": "Semgrep scanned five files and found nothing."
+        },
+        {
+          "id": "semgrep-planted",
+          "title": "Five findings, two of them blocking",
+          "note": "An ERROR and a HIGH block. A WARNING, an INFO and a MEDIUM are reported only."
+        },
+        {
+          "id": "semgrep-warnings-only",
+          "title": "Warnings and info only",
+          "note": "WARNING, INFO, MEDIUM and LOW findings are reported and do not block."
+        },
+        {
+          "id": "semgrep-unknown-severity",
+          "title": "A severity name the gate has not seen",
+          "note": "The severity is EXPERIMENTAL. The gate does not know where it sits, so it blocks."
+        },
+        {
+          "id": "semgrep-scan-error",
+          "title": "The scan itself hit an error",
+          "note": "The rule pack failed to download, so the scan did not check what it was meant to. The gate fails closed."
+        }
+      ]
+    },
+    "zap": {
+      "samples": [
+        {
+          "id": "zap-clean",
+          "title": "Clean: only informational and low",
+          "note": "Two alerts, both below the line."
+        },
+        {
+          "id": "zap-mediums",
+          "title": "Medium, low and informational alerts",
+          "note": "Missing headers and the like, which is what a baseline scan usually finds. They are reported, not blocking."
+        },
+        {
+          "id": "zap-high",
+          "title": "Two High alerts",
+          "note": "A High risk alert blocks."
+        },
+        {
+          "id": "zap-no-site",
+          "title": "ZAP scanned nothing",
+          "note": "The report has no site in it, so the target was never tested. A pass would mean nothing, so the gate blocks."
+        },
+        {
+          "id": "zap-false-positive-high",
+          "title": "A High alert ZAP marked as a false positive",
+          "note": "ZAP gave the alert confidence 0, its own mark for a false positive. The gate reports it and does not block."
+        },
+        {
+          "id": "zap-broken",
+          "title": "Not the shape the gate expects",
+          "note": "There is no site list at all. The gate fails closed."
+        }
+      ]
+    }
+  },
+  "scenarios": [
+    {
+      "id": "clean",
+      "title": "Nothing wrong",
+      "note": "Every scanner comes back clean. The web scan is off, as it is unless a repo turns it on.",
+      "osv": "osv-clean",
+      "semgrep": "semgrep-clean",
+      "zap": "zap-clean",
+      "secrets": false,
+      "dast": false
+    },
+    {
+      "id": "old-dependency",
+      "title": "An old dependency",
+      "note": "A library with a known HIGH and a CRITICAL problem, both fixed in a newer release. Only the dependency stage fails.",
+      "osv": "osv-high-with-fix",
+      "semgrep": "semgrep-clean",
+      "zap": "zap-clean",
+      "secrets": false,
+      "dast": false
+    },
+    {
+      "id": "risky-code",
+      "title": "Risky code",
+      "note": "Semgrep finds an ERROR and a HIGH in the code. Only the code stage fails.",
+      "osv": "osv-clean",
+      "semgrep": "semgrep-planted",
+      "zap": "zap-clean",
+      "secrets": false,
+      "dast": false
+    },
+    {
+      "id": "warnings-only",
+      "title": "Only warnings",
+      "note": "Every scanner reports something, and none of it is above the line. The run passes, and the findings go on the known-issues list.",
+      "osv": "osv-reported-only",
+      "semgrep": "semgrep-warnings-only",
+      "zap": "zap-mediums",
+      "secrets": false,
+      "dast": true
+    },
+    {
+      "id": "web-alert",
+      "title": "A web alert",
+      "note": "The web scan is on and ZAP finds two High alerts. Only the web stage fails.",
+      "osv": "osv-clean",
+      "semgrep": "semgrep-clean",
+      "zap": "zap-high",
+      "secrets": false,
+      "dast": true
+    },
+    {
+      "id": "unknown-severity",
+      "title": "A severity nobody can read",
+      "note": "One advisory has no severity and one Semgrep rule uses a severity the gate has not seen. Both gates choose to block rather than guess.",
+      "osv": "osv-unknown-severity",
+      "semgrep": "semgrep-unknown-severity",
+      "zap": "zap-clean",
+      "secrets": false,
+      "dast": false
+    },
+    {
+      "id": "scanner-broke",
+      "title": "A scanner broke",
+      "note": "One report is the wrong shape and one scan hit an error. The gates fail closed, so the run does not pass on a check that did not happen.",
+      "osv": "osv-broken",
+      "semgrep": "semgrep-scan-error",
+      "zap": "zap-clean",
+      "secrets": false,
+      "dast": false
+    },
+    {
+      "id": "everything",
+      "title": "Everything at once",
+      "note": "A secret in the history, a vulnerable dependency, risky code and a web alert. Four jobs fail, and the SBOM job still passes because it never blocks.",
+      "osv": "osv-high-with-fix",
+      "semgrep": "semgrep-planted",
+      "zap": "zap-high",
+      "secrets": true,
+      "dast": true
+    }
+  ]
+}

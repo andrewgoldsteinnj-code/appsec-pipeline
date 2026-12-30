@@ -1,0 +1,92 @@
+{
+  "note": "SAMPLE: written by hand for the gate explorer, not produced by a scanner. The values are made up. The field names follow the report format the gate reads.",
+  "version": "1.188.0",
+  "results": [
+    {
+      "check_id": "sample.rules.python.flask-debug-enabled",
+      "path": "app/main.py",
+      "start": {
+        "line": 8,
+        "col": 5,
+        "offset": 0
+      },
+      "end": {
+        "line": 8,
+        "col": 40,
+        "offset": 0
+      },
+      "extra": {
+        "message": "Sample rule: debug mode left on",
+        "severity": "WARNING",
+        "metadata": {}
+      }
+    },
+    {
+      "check_id": "sample.rules.python.assert-used",
+      "path": "app/utils.py",
+      "start": {
+        "line": 17,
+        "col": 5,
+        "offset": 0
+      },
+      "end": {
+        "line": 17,
+        "col": 40,
+        "offset": 0
+      },
+      "extra": {
+        "message": "Sample rule: assert is removed when Python runs with -O",
+        "severity": "INFO",
+        "metadata": {}
+      }
+    },
+    {
+      "check_id": "sample.rules.python.weak-hash",
+      "path": "app/auth.py",
+      "start": {
+        "line": 77,
+        "col": 5,
+        "offset": 0
+      },
+      "end": {
+        "line": 77,
+        "col": 40,
+        "offset": 0
+      },
+      "extra": {
+        "message": "Sample rule: a weak hash used for a token",
+        "severity": "MEDIUM",
+        "metadata": {}
+      }
+    },
+    {
+      "check_id": "sample.rules.python.broad-except",
+      "path": "app/tasks.py",
+      "start": {
+        "line": 63,
+        "col": 5,
+        "offset": 0
+      },
+      "end": {
+        "line": 63,
+        "col": 40,
+        "offset": 0
+      },
+      "extra": {
+        "message": "Sample rule: an except clause that hides every error",
+        "severity": "LOW",
+        "metadata": {}
+      }
+    }
+  ],
+  "errors": [],
+  "paths": {
+    "scanned": [
+      "app/auth.py",
+      "app/main.py",
+      "app/tasks.py",
+      "app/utils.py",
+      "static/render.js"
+    ]
+  }
+}

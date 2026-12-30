@@ -1,0 +1,111 @@
+{
+  "note": "SAMPLE: written by hand for the gate explorer, not produced by a scanner. The values are made up. The field names follow the report format the gate reads.",
+  "version": "1.188.0",
+  "results": [
+    {
+      "check_id": "sample.rules.python.subprocess-shell-true",
+      "path": "app/tasks.py",
+      "start": {
+        "line": 42,
+        "col": 5,
+        "offset": 0
+      },
+      "end": {
+        "line": 42,
+        "col": 40,
+        "offset": 0
+      },
+      "extra": {
+        "message": "Sample rule: a shell command built from input",
+        "severity": "ERROR",
+        "metadata": {}
+      }
+    },
+    {
+      "check_id": "sample.rules.python.flask-debug-enabled",
+      "path": "app/main.py",
+      "start": {
+        "line": 8,
+        "col": 5,
+        "offset": 0
+      },
+      "end": {
+        "line": 8,
+        "col": 40,
+        "offset": 0
+      },
+      "extra": {
+        "message": "Sample rule: debug mode left on",
+        "severity": "WARNING",
+        "metadata": {}
+      }
+    },
+    {
+      "check_id": "sample.rules.python.assert-used",
+      "path": "app/utils.py",
+      "start": {
+        "line": 17,
+        "col": 5,
+        "offset": 0
+      },
+      "end": {
+        "line": 17,
+        "col": 40,
+        "offset": 0
+      },
+      "extra": {
+        "message": "Sample rule: assert is removed when Python runs with -O",
+        "severity": "INFO",
+        "metadata": {}
+      }
+    },
+    {
+      "check_id": "sample.rules.javascript.dom-xss-sink",
+      "path": "static/render.js",
+      "start": {
+        "line": 31,
+        "col": 5,
+        "offset": 0
+      },
+      "end": {
+        "line": 31,
+        "col": 40,
+        "offset": 0
+      },
+      "extra": {
+        "message": "Sample rule: text written into the page as HTML",
+        "severity": "HIGH",
+        "metadata": {}
+      }
+    },
+    {
+      "check_id": "sample.rules.python.weak-hash",
+      "path": "app/auth.py",
+      "start": {
+        "line": 77,
+        "col": 5,
+        "offset": 0
+      },
+      "end": {
+        "line": 77,
+        "col": 40,
+        "offset": 0
+      },
+      "extra": {
+        "message": "Sample rule: a weak hash used for a token",
+        "severity": "MEDIUM",
+        "metadata": {}
+      }
+    }
+  ],
+  "errors": [],
+  "paths": {
+    "scanned": [
+      "app/auth.py",
+      "app/main.py",
+      "app/tasks.py",
+      "app/utils.py",
+      "static/render.js"
+    ]
+  }
+}
