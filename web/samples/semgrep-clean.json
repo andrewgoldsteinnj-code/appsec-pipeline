@@ -1,0 +1,15 @@
+{
+  "note": "SAMPLE: written by hand for the gate explorer, not produced by a scanner. The values are made up. The field names follow the report format the gate reads.",
+  "version": "1.188.0",
+  "results": [],
+  "errors": [],
+  "paths": {
+    "scanned": [
+      "app/auth.py",
+      "app/main.py",
+      "app/tasks.py",
+      "app/utils.py",
+      "static/render.js"
+    ]
+  }
+}

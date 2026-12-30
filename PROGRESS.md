@@ -39,3 +39,12 @@
 - `triage/` (prompt, models, measure, comment, CLI), 24 synthetic labelled findings, scripted answers. Suite is at 193 passing, up from 174 (19 new, some parametrised).
 - Broke it on purpose: loosen reply parsing (caught), remove the end-marker cleanup (caught), remove the mention escape (caught), stop counting unsafe dismissals (3 tests failed).
 - Not built: model client, API key use, workflow job, comment posting, real labelled set.
+
+## 2026-12-30: browser page for the gates (D20)
+- `web/`: a static page with a JavaScript copy of the three gates, 16 hand-written sample reports in 8 situations, and "move the line" controls that start at today's line. No dependency, no request, no storage, strict content security policy. The gates, `steps/`, `src/` and the rendered files are unchanged.
+- Suite is at 338 passing, up from 193 (145 new, many parametrised). The copy and the Python agree on the 16 samples, 27,000 generated reports and 6,400 changed samples. Separate runs of 160,000 more generated reports also showed no difference.
+- Fuzzing found differences the first tests missed, all fixed in the copy and kept in the generator: Python's `float()` reads digits of any script, `repr()` escapes non-printing characters, `strip()` removes characters that `trim()` keeps, and Python sorts by code point where JavaScript sorts by UTF-16.
+- A bug in my own tests: values in the generator's pools were shared between cases, so one case could change them (once, put a list inside itself) and a test passed or failed depending on what ran before it. `pick` now returns copies, and a test checks the pools are untouched and the cases repeat.
+- Deliberate-edit experiment: 64 small wrong edits to the copy, one at a time. 62 caught. 2 pass and are listed as harmless with the reason. The first run called two Semgrep what-if edits caught, but only because of the shared-values bug; the corrected run showed no test covered them, so `tests/test_web_options.py` was added (every combination of the controls against a written model) and seven more edits aimed at the controls. The script now runs a control first and counts only a failed comparison or a dead copy as a catch.
+- Moved the stray AI-triage bullet above the credit line in the README, and added `/web/` to CODEOWNERS.
+- Not done: this change has not run on a GitHub runner yet, only here. The CI guard fails a test if the runner has no node, so a skipped comparison would show up. Hosting the page on the portfolio site is a separate PR in that repo.
